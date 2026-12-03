@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="cnr-app" content="1">
+<meta name="cnr-app" content="library">
 <meta name="theme-color" content="#1d2530">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -61,13 +61,13 @@ p{margin:6px 0;color:var(--mute);font-size:14px}
   </section>
   <section>
     <h3>Audio</h3>
-    <p>Bilibili audio saved with a book plays inside the reader: open a chapter, then <em>More → Downloads</em>. Saving new audio needs this page opened in a browser with the Tampermonkey script; listening does not.</p>
+    <p>Bilibili audio saved with a book plays inside the reader: open a chapter, then <em>More → Downloads</em>. The reader is the Tampermonkey script, so reading and listening need it on this device.</p>
   </section>
   <p id="space"></p>
   <input id="files" type="file" accept=".json,application/json" multiple hidden>
 </main>
 <script src="db.js"></script>
-<script src="gm.js"></script>
+<script src="bridge.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

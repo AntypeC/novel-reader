@@ -4,13 +4,10 @@
   const note = (text, bad) => { $("note").textContent = text; $("note").className = "note" + (bad ? " err" : ""); };
   const esc = s => String(s);
 
-  function progress() {
-    try { return JSON.parse(JSON.parse(localStorage.getItem("cnr-gm:cnr-progress-v1") || "null") || "{}"); } catch { return {}; }
-  }
+  let saved = {};
 
   async function render() {
     const books = (await CNRDB.books()).sort((a, b) => (b.saved || 0) - (a.saved || 0));
-    const saved = progress();
     const list = $("books");
     list.textContent = "";
     for (const book of books) {
@@ -82,6 +79,7 @@
   }
 
   async function start() {
+    app.progress().then(p => { saved = p || {}; if (Object.keys(saved).length) render(); });
     if ("serviceWorker" in navigator) {
       try {
         await navigator.serviceWorker.register("sw.js");
