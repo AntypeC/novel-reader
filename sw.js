@@ -1,7 +1,7 @@
 // Service worker: keeps the app and the saved books working with no connection.
 // Saved chapters are not files on a server: this worker writes each chapter page from the app's storage.
 importScripts("db.js");
-const BUILD = "7908af03fc";
+const BUILD = "72f73921e2";
 const CACHE = "cnr-shell-" + BUILD;
 // The two libraries the script asks Tampermonkey to load; the app keeps its own copy after the first visit.
 const LIBS = ["https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/full.js", "https://cdn.jsdelivr.net/npm/pinyin-pro@3.26.0/dist/index.js"];

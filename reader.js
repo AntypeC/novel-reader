@@ -4513,6 +4513,37 @@
         return out;
     }
 
+    // ---------- Where the library lives ----------
+
+    // One line under History: which storage this page reads, and how much is in it. The same script on two websites
+    // shows the same numbers; different numbers mean the websites are not sharing one library.
+    function libraryNote(list) {
+        const registry = bookRegistry();
+        const count = key => { const v = readStore(key, null); return Array.isArray(v) ? v.length : v && typeof v === "object" ? Object.keys(v).length : 0; };
+        const info = typeof GM_info !== "undefined" ? GM_info.script || {} : {};
+        const id = String(info.uuid || "").slice(0, 6);
+        const text = nt(
+            `Library: ${sharedStore ? "shared by all websites" : "this website only"} · ${plural(Object.keys(registry.groups).length, "book")}, ${plural(count("cnr-chapters-v1"), "chapter")} read, ${plural(count("cnr-annotations-v1"), "note")}` + (info.version ? ` · script ${info.version}${id ? " #" + id : ""}` : ""),
+            `資料庫：${sharedStore ? "所有網站共用" : "僅此網站"} · ${Object.keys(registry.groups).length} 本書、已讀 ${count("cnr-chapters-v1")} 章、${count("cnr-annotations-v1")} 則批註` + (info.version ? ` · 腳本 ${info.version}${id ? " #" + id : ""}` : ""));
+        list.append(Object.assign(el("p", text), { className: "cx-history-hint cx-library-note" }));
+    }
+
+    // A backup file's book list, folded into this one.
+    function mergeBooks(incoming) {
+        if (!incoming || typeof incoming !== "object" || !incoming.groups) return;
+        const registry = bookRegistry();
+        for (const [id, group] of Object.entries(incoming.groups)) {
+            const mine = registry.groups[id];
+            if (!mine) { registry.groups[id] = group; continue; }
+            mine.sites = { ...(group.sites || {}), ...(mine.sites || {}) };
+            if (!mine.cover && group.cover) mine.cover = group.cover;
+            if (group.manual && !mine.manual) { mine.manual = true; mine.title = group.title; }
+            if (group.joined) mine.joined = true;
+        }
+        for (const [site, id] of Object.entries(incoming.index || {})) if (!registry.index[site] && registry.groups[id]) registry.index[site] = id;
+        writeStore(BOOKS_KEY, registry);
+    }
+
     // =====================================
     // v3 library drawer: contents, bookmarks, notes, search, history
     // =====================================
@@ -4522,8 +4553,7 @@
         ["marks", "Bookmarks", "書籤", "bookmark"],
         ["annotations", "Notes", "批註", "note"],
         ["search", "Search", "搜尋", "search"],
-        ["recent", "History", "紀錄", "clockface"],
-        ["offline", "Offline", "離線", "download"]
+        ["recent", "History", "紀錄", "clockface"]
     ];
     let navReversed = false, navQueries = {};
 
@@ -4907,7 +4937,7 @@
             annotations: nt("Filter notes", "篩選批註"), search: nt("Search the text", "搜尋內文"), recent: nt("Filter history", "篩選紀錄"), offline: nt("Offline audio", "離線音訊")
         }[navTab];
         input.setAttribute("aria-label", input.placeholder);
-        input.hidden = navTab === "offline";
+        input.hidden = false;
         const add = panel.querySelector(".cnr-nav-add");
         add.hidden = navTab !== "marks";
         add.textContent = markTarget()?.classList.contains("cnr-bookmarked")
@@ -4919,8 +4949,7 @@
         list.replaceChildren();
 
         if (navTab === "search") return renderSearch(list, meta, raw);
-        if (navTab === "recent") return renderRecent(list, meta, query, tools);
-        if (navTab === "offline") return renderOffline(list, meta);
+        if (navTab === "recent") { renderRecent(list, meta, query, tools); libraryNote(list); return; }
 
         if (navTab === "annotations") {
             const family = bookSiblings();
@@ -4977,6 +5006,7 @@
         meta.textContent = `${nt(plural(rows.length, "chapter"), rows.length + " 章")}, ${navDirectoryLoaded ? nt("full directory", "完整目錄") : nt("partial list", "不完整目錄")}, ${st.count} ${nt("loaded", "已載入")}`;
         textButton(tools, navReversed ? nt("Newest first", "最新在前") : nt("Oldest first", "最舊在前"), () => { navReversed = !navReversed; navRender(); }, "chip");
         textButton(tools, nt("Show current", "目前章節"), () => { input.value = ""; navRender(); navShowCurrent(); }, "chip");
+        textButton(tools, nt("Save offline…", "離線儲存…"), () => downloadsOpen("text"), "chip");
         const visited = new Set(readProgress()[navBook]?.visited || []);
         const anyIn = (set, m) => m.urls.some(u => set.has(u));
         const loaded = new Set([...st.content.querySelectorAll(".cnr-chapter")].map(s => s.dataset.url));
@@ -5125,6 +5155,7 @@
         registerBook();
         learnBookName();
         installLibrary(root);
+        downloadsInstall(root);
     }
 
     // The passage a bookmark action refers to: the narrated sentence while it is
@@ -5841,6 +5872,7 @@
                 narrow && [nt("Search in text", "搜尋內文"), "search", () => navOpen("search", true)],
                 [nt("Bookmarks", "書籤"), "bookmarks", () => navOpen("marks", true)],
                 [nt("Notes and highlights", "批註與標記"), "note", () => navOpen("annotations", true)],
+                [nt("Downloads", "下載"), "download", () => downloadsOpen(window.__cnrApp ? "audio" : "text")],
                 [nt("Sentence panel", "句子面板"), "expand", toggleExpanded],
                 [nt("Hands-free reading", "自動閱讀"), "scroll", () => autoScrollMenu(anchor)],
                 narrow && [nt("Settings", "設定"), "settings", () => openSettings()],
@@ -5881,6 +5913,7 @@
         root.querySelector("#cx-help")?.remove();
         if (except !== "bili") root.querySelector("#cnr-bili-panel")?.remove();
         if (except !== "nav") root.querySelector("#cnr-navigation")?.classList.remove("open");
+        if (except !== "downloads") root.querySelector("#cnr-downloads")?.classList.remove("open");
         if (except !== "settings") root.querySelector("#cnr-typography-panel")?.classList.remove("open");
     }
 
@@ -6774,6 +6807,7 @@
             { label: nt("Traditional characters", "繁體字"), run: () => setSetting("scriptConvert", "traditional", { apply: false, then: refreshScript }) },
             { label: nt("Original characters", "原文字形"), run: () => setSetting("scriptConvert", "off", { apply: false, then: refreshScript }) },
             { label: nt("Reading history", "閱讀紀錄"), run: () => navOpen("recent", true) },
+            { label: nt("Downloads for offline use", "離線下載"), run: () => downloadsOpen(window.__cnrApp ? "audio" : "text") },
             { label: nt("Close reader", "關閉閱讀器"), run: closeReader }
         ];
     }
@@ -7028,7 +7062,7 @@
         saveProgress();
         downloadFile(`cnr-backup-${dayKey()}.json`, JSON.stringify({
             version: 2, settings: cfg, bookmarks: navMarks(), annotations: annotations(),
-            progress: readProgress(), chapters: readStore(CHAPTERS_KEY, {}), stats: readStore(STATS_KEY, {})
+            progress: readProgress(), chapters: readStore(CHAPTERS_KEY, {}), stats: readStore(STATS_KEY, {}), books: readStore(BOOKS_KEY, null)
         }, null, 2));
     }
 
@@ -7061,6 +7095,7 @@
                     if (Number.isFinite(seconds)) stats[day] = Math.max(stats[day] || 0, seconds);
                 }
                 writeStore(STATS_KEY, stats);
+                mergeBooks(data.books);
                 replaceSettings(sanitizeSettings(data.settings || {}));
                 navIndicators();
                 setStatus(nt("Backup restored", "已還原備份"));
@@ -8027,15 +8062,15 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
    ============================================================ */
 #cnr-root .cx-drawer { position: fixed; z-index: 2147483150; top: 0; bottom: 0; display: flex; flex-direction: column; gap: 10px; padding: max(12px, env(safe-area-inset-top)) 16px max(12px, env(safe-area-inset-bottom)); box-shadow: var(--cx-shadow); border: 0 solid var(--cx-line); visibility: hidden; pointer-events: none; transition: transform .22s ease, visibility 0s .22s; }
 #cnr-root .cx-drawer.open { visibility: visible; pointer-events: auto; transform: none; transition: transform .22s ease, visibility 0s; }
-#cnr-root #cnr-navigation { left: 0; width: min(400px, 100%); border-right-width: 1px; transform: translateX(-103%); }
+#cnr-root #cnr-navigation, #cnr-root #cnr-downloads { left: 0; width: min(400px, 100%); border-right-width: 1px; transform: translateX(-103%); }
 #cnr-root #cnr-typography-panel { right: 0; width: min(520px, 100%); border-left-width: 1px; transform: translateX(103%); }
-#cnr-root #cnr-navigation.open, #cnr-root #cnr-typography-panel.open { transform: none; }
+#cnr-root #cnr-navigation.open, #cnr-root #cnr-downloads.open, #cnr-root #cnr-typography-panel.open { transform: none; }
 #cnr-root .cx-drawer-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; }
 #cnr-root .cx-drawer-header h2 { font-size: 18px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #cnr-root #cnr-navigation .cx-drawer-header h2 { font-family: var(--font); }
 #cnr-root .cx-drawer > input[type="search"] { width: 100%; flex: none; }
 
-#cnr-root .cnr-nav-tabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; flex: none; }
+#cnr-root .cnr-nav-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; flex: none; }
 #cnr-root .cnr-nav-tabs button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 2px 6px; border-radius: 11px; color: var(--cx-ink-2); font-size: 11.5px; }
 #cnr-root .cnr-nav-tabs button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #cnr-root .cnr-nav-tabs button:hover { background: var(--cx-hover); }
@@ -8282,8 +8317,8 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 
     /* Drawers become bottom sheets. */
     #cnr-root .cx-drawer { top: auto; left: 0; right: 0; width: 100%; height: 86dvh; border-width: 1px 0 0; border-radius: 20px 20px 0 0; }
-    #cnr-root #cnr-navigation, #cnr-root #cnr-typography-panel { left: 0; right: 0; width: 100%; border-width: 1px 0 0; transform: translateY(103%); }
-    #cnr-root #cnr-navigation.open, #cnr-root #cnr-typography-panel.open { transform: none; }
+    #cnr-root #cnr-navigation, #cnr-root #cnr-downloads, #cnr-root #cnr-typography-panel { left: 0; right: 0; width: 100%; border-width: 1px 0 0; transform: translateY(103%); }
+    #cnr-root #cnr-navigation.open, #cnr-root #cnr-downloads.open, #cnr-root #cnr-typography-panel.open { transform: none; }
     #cnr-root #cnr-bili-panel { width: 100%; border-width: 1px 0 0; }
     #cnr-root .cnr-settings-body { flex-direction: column; gap: 8px; }
     #cnr-root .cnr-rail { width: 100%; flex-direction: row; }
@@ -8395,6 +8430,29 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root .cx-offline-error { color: #e0786c; }
 #cnr-root .cx-offline-playing strong { color: var(--cx-accent); }
 #cnr-root .cx-offline-card .cx-book-head, #cnr-root .cx-export-card .cx-book-head { cursor: default; }
+
+/* Parts to download: a visible tick, and the chosen rows stand out */
+#cnr-root .cx-offline-row input { appearance: none; -webkit-appearance: none; flex: none; width: 22px; height: 22px; margin: 0; border: 2px solid var(--cx-ink-2); border-radius: 6px; background: transparent; display: grid; place-items: center; cursor: pointer; }
+#cnr-root .cx-offline-row input:checked { background: var(--cx-accent); border-color: var(--cx-accent); }
+#cnr-root .cx-offline-row input:checked::after { content: ""; width: 5px; height: 10px; margin-top: -2px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+#cnr-root .cx-offline-row input:disabled { opacity: .35; cursor: default; }
+#cnr-root .cx-offline-row.picked { background: color-mix(in srgb, var(--cx-accent) 16%, transparent); border-radius: 8px; }
+#cnr-root .cx-offline-row.picked span { font-weight: 700; }
+#cnr-root .cx-offline-row.saved span { color: var(--cx-ink-2); }
+#cnr-root .cx-offline-row input:focus-visible { outline: 2px solid var(--cx-accent); outline-offset: 2px; }
+
+/* Which audio the sync is following: named once, on the status card */
+#cnr-root .cx-row.bs-status { flex-wrap: wrap; }
+#cnr-root .bs-now { flex: 0 0 100%; display: flex; flex-direction: column; gap: 2px; padding-bottom: 10px; margin-bottom: 4px; border-bottom: 1px solid var(--cx-line); }
+#cnr-root .bs-now small { font-size: 12px; color: var(--cx-ink-2); }
+#cnr-root .bs-now strong { font-size: 16px; font-weight: 700; line-height: 1.3; }
+#cnr-root .bs-status[data-source="saved"] .bs-now > small:first-child { color: var(--cx-accent); }
+#cnr-root .bs-tab[aria-current="true"] { border-color: var(--cx-accent); }
+#cnr-root .cx-library-note { margin: 18px 0 6px; }
+#cnr-root .cx-downloads-tabs { flex: none; width: 100%; }
+#cnr-root .cx-downloads-tabs button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 7px; height: 38px; padding-block: 0; white-space: nowrap; overflow: hidden; }
+#cnr-root .cx-downloads-tabs .cx-icon { width: 17px; height: 17px; }
+#cnr-root .bs-top .cx-source + .cx-source { margin-top: 12px; }
 
 `;
 
@@ -9278,7 +9336,8 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     }
 
     function bsLink(tab) {
-        if (offline.on && tab.key !== offline.key) offlineStop();
+        // Choosing a live video is choosing live audio, even when it is the same video that is saved.
+        if (offline.on) offlineStop();
         const [bv, part] = tab.key.split(":");
         cfg.biliURL = `https://www.bilibili.com/video/${bv}/?p=${part}`;
         save();
@@ -9290,6 +9349,52 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         if (tab.id) GM_setValue(BS + "-command", { key: tab.key, action: "link", id: tab.id, stamp: Date.now() });
         ui.bsChoosing = false;
         bsReport();
+    }
+
+    // Back to the live Bilibili tab: the last video that was linked, or a choice if there was none.
+    function bsUseLive() {
+        if (!offline.on) return;
+        offlineStop();
+        const video = bsParseURL(cfg.biliURL);
+        bsResetPlace();
+        clearAlignmentPaint();
+        bsData = null;
+        GM_setValue(BS + "-target", video?.key || "");
+        GM_setValue(BS, null);
+        ui.bsChoosing = !video;
+        if (video) bsCommand("ping", undefined, true);
+        syncSettingsControls();
+        bsReport();
+    }
+
+    // The two sources side by side: exactly one is playing.
+    function bsAudioSwitch(parent) {
+        const row = settingRow(parent, nt("Audio from", "音訊來源"), {}, "cx-stack cx-source");
+        const group = el("div");
+        group.className = "cx-seg";
+        group.setAttribute("role", "group");
+        group.setAttribute("aria-label", nt("Audio from", "音訊來源"));
+        const choices = [[true, nt("Saved on this device", "已儲存"), "download", () => offlineUseSaved()], [false, nt("Live Bilibili tab", "即時 Bilibili"), "tv", bsUseLive]];
+        for (const [saved, label, name, run] of choices) {
+            const b = button(group, "", run);
+            b.insertAdjacentHTML("beforeend", icon(name));
+            b.append(el("span", label));
+            bind(b, () => {
+                b.setAttribute("aria-pressed", String(offline.on === saved));
+                b.disabled = saved && !offline.on && !offline.parts.some(p => p.state === "done");
+            });
+        }
+        row.append(group);
+        bind(row, () => { row.hidden = !bsOn; });
+        if (!offline.loaded) offlineRefresh();
+        return row;
+    }
+
+    function bsReloadSubtitles() {
+        if (offline.on) return offlineReloadSubtitles();
+        bsTrackCache = null;
+        bsCommand("retry", undefined, true);
+        setStatus(nt("Asked the video tab to reload subtitles", "已要求影片分頁重新載入字幕"));
     }
 
     // Returns a message when the text is not a usable link.
@@ -9469,20 +9574,31 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         const card = el("div");
         card.className = "cx-row bs-status";
         card.setAttribute("role", "status");
+        // What is playing, and where from: the one place that names the video.
+        const now = el("div"), where = el("small"), what = el("strong"), sub = el("small");
+        now.className = "bs-now";
+        now.append(where, what, sub);
         const text = el("div"), title = el("strong"), detail = el("span"), actions = el("div");
         text.className = "bs-status-text";
         actions.className = "cx-chips";
         text.append(title, detail, actions);
-        card.append(el("i"), text);
+        card.append(now, el("i"), text);
         parent.append(card);
         let signature = null;
         bind(card, () => {
             card.hidden = !bsOn;
             if (!bsOn) return;
             const s = bsStatus();
-            const next = [s.tone, s.title, s.detail, s.action?.[0]].join("|");
+            const saved = offline.on, m = offline.meta, target = bsTarget();
+            const name = saved ? (m ? `P${m.page} ${m.partTitle}` : "") : (target ? bsVideoName(target) : nt("No video linked", "尚未連結影片"));
+            const next = [saved, name, saved ? m?.title : "", s.tone, s.title, s.detail, s.action?.[0]].join("|");
             if (next === signature) return;
             signature = next;
+            card.dataset.source = saved ? "saved" : "live";
+            where.textContent = saved ? nt("Saved on this device · no internet needed", "已儲存在此裝置 · 不需網路") : nt("Live from Bilibili · needs internet and the video tab", "即時取自 Bilibili · 需要網路與影片分頁");
+            what.textContent = name;
+            sub.textContent = saved ? (m?.title || "") : "";
+            sub.hidden = !sub.textContent;
             card.dataset.tone = s.tone;
             title.textContent = s.title;
             detail.textContent = s.detail;
@@ -9583,6 +9699,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         top.className = "bs-top";
         panel.append(top);
         sourceSwitch(top);
+        bsAudioSwitch(top);
         const scroller = el("div");
         scroller.className = "bs-scroll";
         panel.append(scroller);
@@ -9594,13 +9711,33 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         bsStatusCard(body, false);
 
         // Which video
-        const videoGroup = settingsGroup(body, nt("Video", "影片"));
+        const videoGroup = settingsGroup(body, nt("Live video", "即時影片"), { when: () => !offline.on });
         const linked = el("div");
         linked.className = "cx-row bs-linked";
         const linkedName = el("span");
         linked.append(linkedName);
-        textButton(linked, nt("Change", "更換"), () => { ui.bsChoosing = !ui.bsChoosing; bsReport(); });
+        textButton(linked, nt("Choose", "選擇"), () => { ui.bsChoosing = !ui.bsChoosing; bsReport(); });
         videoGroup.append(linked);
+        const saveRow = el("div");
+        saveRow.className = "cx-row bs-linked";
+        saveRow.append(el("span", nt("Save audio to listen offline", "儲存音訊供離線收聽")));
+        textButton(saveRow, nt("Downloads", "下載"), () => downloadsOpen("audio"));
+        videoGroup.append(saveRow);
+
+        // Saved audio: pick another saved part
+        const savedGroup = settingsGroup(body, nt("Saved audio", "已儲存的音訊"), { when: () => offline.on });
+        const savedRow = el("div");
+        savedRow.className = "cx-row bs-linked";
+        savedRow.append(el("span", nt("Play another saved part", "播放其他已儲存的分P")));
+        textButton(savedRow, nt("Choose", "選擇"), () => { ui.bsSavedOpen = !ui.bsSavedOpen; bsReport(); });
+        const savedList = el("div");
+        savedList.className = "cx-row cx-stack bs-tabs";
+        const manageRow = el("div");
+        manageRow.className = "cx-row bs-linked";
+        manageRow.append(el("span", nt("Save or delete audio", "儲存或刪除音訊")));
+        textButton(manageRow, nt("Downloads", "下載"), () => downloadsOpen("audio"));
+        savedGroup.append(savedRow, savedList, manageRow);
+        let savedShown = null;
         const chooser = el("div");
         chooser.className = "cx-row cx-stack";
         const tabList = el("div");
@@ -9656,7 +9793,8 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         results.className = "bs-results";
         actionBar(place, [
             [nt("I hear a different line", "我聽到的是別句"), bsArmAnchor],
-            [nt("Find this chapter in the audio", "在音訊中尋找本章"), () => bsFindChapter(results)]
+            [nt("Find this chapter in the audio", "在音訊中尋找本章"), () => bsFindChapter(results)],
+            [nt("Reload subtitles", "重新載入字幕"), bsReloadSubtitles]
         ]);
         const find = el("div");
         find.className = "cx-row cx-stack";
@@ -9706,17 +9844,28 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         report.id = "cnr-bili-report";
         trouble.append(report);
         actionBar(trouble, [
-            [nt("Reload subtitles", "重新載入字幕"), () => { bsTrackCache = null; bsCommand("retry", undefined, true); setStatus(nt("Asked the video tab to reload subtitles", "已要求影片分頁重新載入字幕")); }],
             [nt("Copy diagnostics", "複製診斷資料"), () => copyText(bsDiagnosticText())]
         ]);
 
         let tabsShown = null;
         panel._refresh = () => {
             if (!bsOn) return;
-            const data = bsData, target = bsTarget(), live = bsLive(data), tabs = bsTabs();
+            const data = bsData, target = bsTarget(), live = bsLive(data), tabs = bsTabs(), saved = offline.on;
             linked.hidden = !target;
-            linkedName.textContent = target ? bsVideoName(target) : "";
-            chooser.hidden = !(ui.bsChoosing || !target || !live);
+            linkedName.textContent = target ? nt("Choose another video", "選擇其他影片") : "";
+            chooser.hidden = saved || !(ui.bsChoosing || !target || !live);
+            savedList.hidden = !saved || !ui.bsSavedOpen;
+            const doneParts = offline.parts.filter(p => p.state === "done");
+            const savedSignature = [saved && offline.key, ui.bsSavedOpen, doneParts.map(p => p.id).join()].join("|");
+            if (savedSignature !== savedShown) {
+                savedShown = savedSignature;
+                savedList.replaceChildren();
+                for (const part of doneParts) {
+                    const row = textButton(savedList, "", () => { ui.bsSavedOpen = false; offlinePlay(part.id); }, "bs-tab");
+                    row.append(el("span", `P${part.page} ${part.partTitle}`), el("small", `${part.title} · ${offlineClock(part.duration)}${offline.key === part.id ? nt(" · playing", " · 播放中") : ""}`));
+                    if (offline.key === part.id) row.setAttribute("aria-current", "true");
+                }
+            }
             const signature = tabs.map(t => [t.key, t.title, t.key === target].join()).join("|");
             if (signature !== tabsShown) {
                 tabsShown = signature;
@@ -9757,6 +9906,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 
     const OFF_DB = "cnr-offline-v1";
     const OFF_POS = "cnr-offline-pos-v1";
+    const OFF_LAST = "cnr-offline-last-v1";
     const OFF_CHUNK = 2 * 1024 * 1024;
     const OFF_REFERER = "https://www.bilibili.com/";
 
@@ -9817,7 +9967,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     function offlineRender(now) {
         if (!now && Date.now() - offline.renderAt < 400) return;
         offline.renderAt = Date.now();
-        if (st.root?.querySelector("#cnr-navigation.open") && navTab === "offline") navRender();
+        downloadsRefresh();
     }
 
     // ---------- Bilibili requests ----------
@@ -10015,7 +10165,38 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         offlineOpenChapter(part, start);
         try { await audio.play(); } catch { setStatus(nt("Press play to start the saved audio.", "請按播放開始已儲存的音訊。")); }
         offlinePublish();
+        GM_setValue(OFF_LAST, id);
+        syncSettingsControls();
         if (!wasOn) offlineRender(true);
+    }
+
+    // The saved part that was playing last, or the first one saved.
+    async function offlineUseSaved() {
+        if (offline.on) return;
+        const parts = (await offlineParts()).filter(p => p.state === "done");
+        if (!parts.length) return setStatus(nt("Nothing is saved yet. Download audio from Downloads first.", "尚未儲存任何音訊，請先到「下載」。"));
+        const last = GM_getValue(OFF_LAST, "");
+        const part = parts.find(p => p.id === last) || parts.sort((a, b) => a.bv === b.bv ? a.page - b.page : (a.added || 0) - (b.added || 0))[0];
+        return offlinePlay(part.id);
+    }
+
+    // Ask Bilibili for the part's subtitles again and keep the new copy.
+    async function offlineReloadSubtitles() {
+        const part = offline.meta;
+        if (!part) return;
+        setStatus(nt("Reloading subtitles…", "重新載入字幕中…"));
+        try {
+            const cues = await offlineSubtitles(part.bv, part.aid, part.cid);
+            const saved = { ...part, cues };
+            await offlinePutPart(saved);
+            offline.meta = saved; offline.cues = cues;
+            const i = offline.parts.findIndex(p => p.id === part.id);
+            if (i >= 0) offline.parts[i] = saved;
+            bsResetPlace(); bsTrackCache = null;
+            GM_setValue(BS + "-track", { key: part.id, cues });
+            offlinePublish();
+            setStatus(nt(`${plural(cues.length, "subtitle")} reloaded`, `已重新載入 ${cues.length} 句字幕`));
+        } catch (error) { setStatus(nt("Could not reload subtitles: ", "無法重新載入字幕：") + error.message); }
     }
 
     function offlineProblem(audio) {
@@ -10041,6 +10222,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         offline.on = false; offline.key = ""; offline.cues = []; offline.meta = null;
         try { navigator.mediaSession.playbackState = "none"; } catch { }
         offlineRender(true);
+        syncSettingsControls();
     }
 
     function offlineSavePlace() {
@@ -10137,7 +10319,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         } catch { }
     }
 
-    // ---------- The Offline tab ----------
+    // ---------- The audio part of the Downloads drawer ----------
 
     function offlineBytes(n) {
         if (!(n > 0)) return "0 MB";
@@ -10156,7 +10338,6 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         const free = offline.storage?.quota ? offline.storage.quota - (offline.storage.usage || 0) : 0;
         meta.textContent = nt(`${plural(done.length, "part")} saved · ${offlineBytes(used)}`, `已儲存 ${done.length} 個分P · ${offlineBytes(used)}`) +
             (free ? nt(` · about ${offlineBytes(free)} free for this site`, ` · 此網站約剩 ${offlineBytes(free)}`) : "");
-        if (!window.__cnrApp) renderTextExport(list);
         list.append(Object.assign(el("p", nt("Save a Bilibili playlist's audio and subtitles into this browser, then listen with the novel highlighted — no internet needed. Saved audio belongs to this website only.", "把 Bilibili 播放清單的音訊與字幕存進此瀏覽器，之後不需網路也能邊聽邊看高亮。已儲存的音訊只屬於此網站。")), { className: "cx-history-hint" }));
 
         // Add a playlist
@@ -10225,13 +10406,13 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             for (const page of view.pages) {
                 const id = offlineId(view.bv, page.page), saved = offline.parts.find(p => p.id === id);
                 const row = el("label");
-                row.className = "cx-offline-row";
+                row.className = "cx-offline-row" + (offline.picked.has(page.page) ? " picked" : "") + (saved?.state === "done" ? " saved" : "");
                 const box = document.createElement("input");
                 box.type = "checkbox";
                 box.checked = offline.picked.has(page.page);
                 box.disabled = saved?.state === "done";
-                box.addEventListener("change", () => { if (box.checked) offline.picked.add(page.page); else offline.picked.delete(page.page); offlineRender(true); });
-                row.append(box, el("span", `P${page.page} ${page.part}`), el("small", saved?.state === "done" ? nt("saved", "已儲存") : offlineClock(page.duration)));
+                box.addEventListener("change", () => { if (box.checked) offline.picked.add(page.page); else offline.picked.delete(page.page); row.classList.toggle("picked", box.checked); offlineRender(true); });
+                row.append(box, el("span", `P${page.page} ${page.part}`), el("small", saved?.state === "done" ? nt("saved", "已儲存") : offline.picked.has(page.page) ? nt("selected · ", "已選 · ") + offlineClock(page.duration) : offlineClock(page.duration)));
                 parts.append(row);
             }
         }
@@ -10297,6 +10478,73 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 
 
     // =====================================
+    // Downloads: one place for everything saved for offline use
+    // =====================================
+    // It is a drawer of its own, not a tab of the library: the library tabs are for reading (contents, bookmarks,
+    // notes, search, history); saving things is an occasional task with its own two parts, novel text and audio.
+
+    const downloads = { tab: "text", list: null, meta: null };
+
+    function downloadsInstall(root) {
+        const panel = drawer("cnr-downloads", nt("Downloads", "下載"));
+        const seg = el("div");
+        seg.className = "cx-seg cx-downloads-tabs";
+        seg.setAttribute("role", "group");
+        const tabs = window.__cnrApp ? [["audio", nt("Bilibili audio", "Bilibili 音訊"), "tv"]] : [["text", nt("Novel text", "小說文字"), "list"], ["audio", nt("Bilibili audio", "Bilibili 音訊"), "tv"]];
+        for (const [id, label, name] of tabs) {
+            const b = button(seg, "", () => downloadsOpen(id));
+            b.dataset.tab = id;
+            b.insertAdjacentHTML("beforeend", icon(name));
+            b.append(el("span", label));
+        }
+        const meta = el("div");
+        meta.className = "cnr-nav-meta";
+        const list = el("div");
+        list.className = "cnr-nav-list";
+        panel.append(seg, meta, list);
+        panel.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); panel.classList.remove("open"); } });
+        root.append(panel);
+        downloads.list = list;
+        downloads.meta = meta;
+    }
+
+    function downloadsOpen(tab = "text") {
+        const root = st.root, panel = root?.querySelector("#cnr-downloads");
+        if (!panel) return;
+        if (window.__cnrApp) tab = "audio";
+        const wasOpen = panel.classList.contains("open");
+        closeLayers("downloads");
+        const changed = !wasOpen || downloads.tab !== tab;
+        downloads.tab = tab;
+        panel.classList.add("open");
+        showChrome();
+        downloadsRender();
+        if (changed) downloads.list.scrollTop = 0;
+        panel.querySelector(`[data-tab="${tab}"]`)?.focus({ preventScroll: true });
+        if (tab === "text") navLoadDirectory(root).then(downloadsRefresh);
+    }
+
+    function downloadsRender() {
+        const panel = st.root?.querySelector("#cnr-downloads");
+        if (!panel) return;
+        for (const b of panel.querySelectorAll(".cx-downloads-tabs button")) b.setAttribute("aria-pressed", String(b.dataset.tab === downloads.tab));
+        const { list, meta } = downloads, scroll = list.scrollTop;
+        list.replaceChildren();
+        meta.textContent = "";
+        if (downloads.tab === "text") {
+            meta.textContent = nt("Saves a book's chapters into the offline app.", "把書的章節儲存到離線 App。");
+            renderTextExport(list);
+        } else renderOffline(list, meta);
+        list.scrollTop = scroll;
+    }
+
+    // Redraws only while the drawer is showing.
+    function downloadsRefresh() {
+        if (st.root?.querySelector("#cnr-downloads.open")) downloadsRender();
+    }
+
+
+    // =====================================
     // Save a book's text for the offline app
     // =====================================
     // The chapters are fetched here (this website allows it), packed into one file, and left in the script's own
@@ -10313,7 +10561,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     }
 
     function appRender() {
-        if (st.root?.querySelector("#cnr-navigation.open") && navTab === "offline") navRender();
+        downloadsRefresh();
     }
 
     async function appCover() {
@@ -10341,46 +10589,71 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         throw failure;
     }
 
+    // The number a chapter is saved under: its own number from the title (a page of a split chapter adds one),
+    // so saving more later lines up with what is already in the app.
+    function appNumber(title, taken, last) {
+        const base = navNumber(title);
+        const part = chapterPart(title).part - 1;
+        let n = Number.isFinite(base) ? base * 100 + Math.max(0, part) : last + 1;
+        while (taken.has(n)) n++;
+        taken.add(n);
+        return n;
+    }
+
     async function appSaveRun() {
         if (appPack.state === "running") return;
-        Object.assign(appPack, { state: "running", done: 0, message: "", file: null, sent: false, stop: false });
+        Object.assign(appPack, { state: "running", done: 0, total: 0, message: "", file: null, sent: false, stop: false });
         appRender();
         try {
             await navLoadDirectory();
-            const catalog = sortedCatalog();
-            if (!catalog.length) throw new Error(nt("No chapter list found yet — open the Contents tab first.", "還沒有章節目錄，請先開啟目錄。"));
-            const from = Math.min(catalog.length, Math.max(1, Number(appPack.from) || 1));
-            const to = Math.min(catalog.length, Math.max(from, Number(appPack.to) || catalog.length));
-            const wanted = catalog.slice(from - 1, to);
-            appPack.total = wanted.length;
+            const rows = foldedCatalog(sortedCatalog());
+            const listed = navDirectoryLoaded && rows.length > 1;
+            const chapters = [], failed = [], taken = new Set(), seen = new Set();
+            let last = 0;
+            const take = async (url, fallback) => {
+                // A chapter may be cut into pages ("(1/2)") that the contents does not list: follow them.
+                for (let page = 0; page < 12 && url && !seen.has(url); page++) {
+                    seen.add(url);
+                    let got;
+                    try { got = await appFetchChapter(url); } catch { failed.push(fallback); return null; }
+                    const title = got.title || fallback;
+                    const n = appNumber(title, taken, last);
+                    last = n;
+                    chapters.push({ n, title, paragraphs: got.paragraphs });
+                    const part = chapterPart(title);
+                    if (!(part.total > 1 && part.part < part.total)) return got;
+                    url = got.next;
+                }
+                return null;
+            };
+            if (listed) {
+                const from = Math.min(rows.length, Math.max(1, Number(appPack.from) || 1));
+                const to = Math.min(rows.length, Math.max(from, Number(appPack.to) || rows.length));
+                const wanted = rows.slice(from - 1, to);
+                appPack.total = wanted.length;
+                for (let i = 0; i < wanted.length && !appPack.stop; i++) {
+                    for (const url of wanted[i].urls) await take(url, wanted[i].title);
+                    appPack.done = i + 1;
+                    appRender();
+                    await new Promise(r => setTimeout(r, 120));
+                }
+            } else {
+                // No full contents list on this website: this chapter, then each "next chapter" link.
+                const count = Math.min(300, Math.max(1, Number(appPack.count) || 10));
+                appPack.total = count;
+                let url = getVisibleChapterUrl() || location.href;
+                for (let i = 0; i < count && url && !appPack.stop; i++) {
+                    const got = await take(url, "");
+                    appPack.done = i + 1;
+                    appRender();
+                    url = got?.next;
+                    await new Promise(r => setTimeout(r, 120));
+                }
+            }
+            if (!chapters.length) throw new Error(nt("No chapter could be read.", "沒有成功讀取任何章節。"));
             const registry = bookRegistry();
             const group = registry.groups[registry.index[navBook]];
             const title = (group?.title || bookTitle(document, location) || location.hostname).trim();
-            const have = new Set(catalog.map(c => c.url));
-            const chapters = [];
-            const failed = [];
-            let size = 0;
-            for (let i = 0; i < wanted.length; i++) {
-                if (appPack.stop) break;
-                const entry = wanted[i];
-                const at = from + i;
-                let url = entry.url;
-                for (let sub = 0; sub < 12; sub++) {
-                    let page;
-                    try { page = await appFetchChapter(url); }
-                    catch (error) { failed.push(entry.title); break; }
-                    chapters.push({ n: at * 100 + sub, title: page.title || entry.title, paragraphs: page.paragraphs });
-                    size += page.paragraphs.reduce((n, p) => n + p.length * 3, 0);
-                    // A chapter cut into pages ("(1/2)") whose later pages the contents does not list.
-                    const part = chapterPart(page.title || entry.title);
-                    if (part.total > 1 && part.part < part.total && page.next && !have.has(page.next)) { have.add(page.next); url = page.next; continue; }
-                    break;
-                }
-                appPack.done = i + 1;
-                appRender();
-                await new Promise(r => setTimeout(r, 120));
-            }
-            if (!chapters.length) throw new Error(nt("No chapter could be read.", "沒有成功讀取任何章節。"));
             const pack = { format: "cnr-book", v: 1, id: appHash(navBook), title, host: location.hostname.replace(/^www\./, ""), source: navBook, saved: Date.now(), cover: await appCover(), chapters };
             const text = JSON.stringify(pack);
             appPack.file = { name: `${title.replace(/[^\p{L}\p{N} ._-]/gu, "")}.cnrbook.json`, text };
@@ -10394,7 +10667,9 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
                 } catch { /* the file still works */ }
             }
             appPack.state = "done";
-            appPack.message = nt(`${plural(chapters.length, "chapter")} packed${failed.length ? `, ${failed.length} could not be read` : ""}.`, `已打包 ${chapters.length} 章${failed.length ? `，${failed.length} 章讀取失敗` : ""}。`);
+            const whole = new Set(chapters.map(c => chapterPart(c.title).base)).size;
+            const amount = whole === chapters.length ? plural(whole, "chapter") : `${plural(whole, "chapter")} (${plural(chapters.length, "page")})`;
+            appPack.message = nt(`${amount} packed${failed.length ? `, ${failed.length} could not be read` : ""}.`, `已打包 ${whole} 章${whole === chapters.length ? "" : `（${chapters.length} 頁）`}${failed.length ? `，${failed.length} 頁讀取失敗` : ""}。`);
         } catch (error) {
             appPack.state = "error";
             appPack.message = error.message || String(error);
@@ -10403,7 +10678,8 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     }
 
     function renderTextExport(list) {
-        const total = sortedCatalog().length;
+        const rows = foldedCatalog(sortedCatalog());
+        const listed = navDirectoryLoaded && rows.length > 1;
         const card = el("section");
         card.className = "cx-book-card open cx-export-card";
         const head = el("div");
@@ -10411,37 +10687,42 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         const words = el("div");
         words.className = "cx-book-words";
         words.append(Object.assign(el("strong", nt("Novel text for the offline app", "小說文字（離線 App）")), { className: "cx-book-title" }),
-            el("small", total ? nt(`${plural(total, "chapter")} in this book's contents`, `此書目錄共 ${total} 章`) : nt("Open the Contents tab once so the chapter list can load.", "請先開啟「目錄」分頁載入章節列表。")));
+            el("small", listed ? nt(`${plural(rows.length, "chapter")} in this book's contents`, `此書目錄共 ${rows.length} 章`)
+                : nt("This website's full contents list is not available, so saving starts at the chapter you are reading.", "此網站沒有完整目錄，所以會從目前閱讀的章節開始儲存。")));
         head.append(words);
         const body = el("div");
         body.className = "cx-book-body";
         card.append(head, body);
-        if (total) {
-            if (!appPack.from) { appPack.from = "1"; appPack.to = String(total); }
-            const range = el("div");
-            range.className = "cx-chips cx-export-range";
-            const mk = (value, set, label) => {
-                const box = document.createElement("input");
-                box.type = "number"; box.min = "1"; box.max = String(total); box.value = value; box.setAttribute("aria-label", label);
-                box.addEventListener("input", () => set(box.value));
-                return box;
-            };
-            range.append(el("span", nt("Chapters", "章節")), mk(appPack.from, v => { appPack.from = v; }, "from"), el("span", nt("to", "至")), mk(appPack.to, v => { appPack.to = v; }, "to"));
-            if (appPack.state === "running") textButton(range, nt("Stop", "停止"), () => { appPack.stop = true; }, "chip");
-            else textButton(range, nt("Save for offline", "儲存供離線閱讀"), appSaveRun, "primary");
-            body.append(range);
+        const mk = (value, set, label, max) => {
+            const box = document.createElement("input");
+            box.type = "number"; box.min = "1"; if (max) box.max = String(max); box.value = value; box.setAttribute("aria-label", label);
+            box.addEventListener("input", () => set(box.value));
+            return box;
+        };
+        const range = el("div");
+        range.className = "cx-chips cx-export-range";
+        if (listed) {
+            if (!appPack.from) { appPack.from = "1"; appPack.to = String(rows.length); }
+            range.append(el("span", nt("Chapters", "章節")), mk(appPack.from, v => { appPack.from = v; }, "from", rows.length), el("span", nt("to", "至")), mk(appPack.to, v => { appPack.to = v; }, "to", rows.length));
+        } else {
+            if (!appPack.count) appPack.count = "10";
+            range.append(el("span", nt("This chapter and the next", "此章與接下來")), mk(appPack.count, v => { appPack.count = v; }, "how many", 300), el("span", nt("chapters", "章")));
         }
-        if (appPack.state === "running") body.append(el("small", nt(`Saving ${appPack.done} of ${appPack.total}…`, `儲存中 ${appPack.done} / ${appPack.total}…`)));
-        else if (appPack.message) body.append(Object.assign(el("small", appPack.message), { className: appPack.state === "error" ? "cx-offline-error" : "" }));
+        if (appPack.state === "running") textButton(range, nt("Stop", "停止"), () => { appPack.stop = true; }, "chip");
+        else textButton(range, nt("Save for offline", "儲存供離線閱讀"), appSaveRun, "primary");
+        body.append(range);
+        const note = text => body.append(Object.assign(el("p", text), { className: "cx-history-hint" }));
+        if (appPack.state === "running") note(nt(`Saving ${appPack.done} of ${appPack.total}…`, `儲存中 ${appPack.done} / ${appPack.total}…`));
+        else if (appPack.message) body.append(Object.assign(el("p", appPack.message), { className: appPack.state === "error" ? "cx-history-hint cx-offline-error" : "cx-history-hint" }));
         if (appPack.state === "done" && appPack.file) {
+            if (appPack.sent) note(nt("Left for the app: open the app's page in this browser and it will pick the book up.", "已留給 App：在此瀏覽器開啟 App 頁面即會自動匯入。"));
             const row = el("div");
             row.className = "cx-chips";
-            if (appPack.sent) body.append(el("small", nt("Left for the app: open the app's page in this browser and it will pick the book up.", "已留給 App：在此瀏覽器開啟 App 頁面即會自動匯入。")));
             textButton(row, nt("Download file", "下載檔案"), () => downloadFile(appPack.file.name, appPack.file.text), "chip");
             body.append(row);
         }
         list.append(card);
-        if (total === 0 && !appPack.asked) { appPack.asked = true; navLoadDirectory().then(appRender); }
+        if (!navDirectoryLoaded && !appPack.asked) { appPack.asked = true; navLoadDirectory().then(appRender); }
     }
 
 
@@ -10502,7 +10783,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     let bsPhraseSeen=null;
     let bsReverseTrack=null, bsReverseTokens=[], bsSeekPending=null, bsSeekSerial=0;
     let bsData=GM_getValue(BS,null), bsIndexed=null, bsBuild=null, bsTrackCache=null;
-    function bsFresh(){const d=GM_getValue(BS,null);return (d?.stamp||0)>=(bsData?.stamp||0)?d:bsData;}
+    function bsFresh(){const d=GM_getValue(BS,null);const mine=!!d&&((d.tab==='offline')===offline.on);return mine&&(d.stamp||0)>=(bsData?.stamp||0)?d:bsData;}
     function bsClock(t){return Number.isFinite(t)?Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0'):'—';}
     function bsRefreshSource(){if(st.root&&st.root.classList.contains('cnr-bili-active')!==bsOn){st.root.classList.toggle('cnr-bili-active',bsOn);st.root.querySelectorAll('.cnr-bili-ui').forEach(n=>n.bsRefresh?.());}if(bsButton){const label=bsOn?'Bilibili':'TTS';if(bsButton.textContent!==label)bsButton.textContent=label;} }
     function bsGrams(t){const g=new Set();for(let i=1;i<t.length;i++){g.add('c:'+t[i-1].c+t[i].c);if(cfg.biliPinyin!==false)g.add('p:'+t[i-1].p+'/'+t[i].p);}return g;}
@@ -10633,7 +10914,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 
 
     setInterval(bsPaintWordNow,150);
-    GM_addValueChangeListener(BS,(_n,_o,data)=>bsReceive(data)); GM_addValueChangeListener(BS+'-track',()=>{bsTrackCache=null;bsIndexed=null;});
+    GM_addValueChangeListener(BS,(_n,_o,data)=>{if(data&&(data.tab==='offline')!==offline.on)return;bsReceive(data);}); GM_addValueChangeListener(BS+'-track',()=>{bsTrackCache=null;bsIndexed=null;});
     setInterval(()=>{if(bsOn&&st.active)bsReceive(bsFresh());},1000);
 
 })();
