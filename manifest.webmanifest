@@ -1,0 +1,15 @@
+{
+  "name": "Novel Reader",
+  "short_name": "Novel Reader",
+  "description": "Read saved Chinese novels and listen to saved Bilibili audio with no connection.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1d2530",
+  "theme_color": "#1d2530",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

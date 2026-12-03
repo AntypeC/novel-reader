@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="cnr-app" content="1">
+<meta name="theme-color" content="#1d2530">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Novel Reader">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Novel Reader</title>
+<style>
+:root{--bg:#e8ecef;--card:#f7f9fa;--ink:#18222c;--mute:#5b6a77;--line:#cfd7dd;--accent:#1f7a6d;--on:#fff;--tile:#d3e6e2}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1418;--card:#182027;--ink:#e6ebef;--mute:#93a1ad;--line:#2a343d;--accent:#5fc2b0;--on:#06201b;--tile:#1f3a37}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI","Noto Sans TC","PingFang TC",sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{max-width:640px;margin:0 auto;padding:20px 16px 48px}
+h1{font:600 26px/1.2 "Noto Serif TC","Songti TC",serif;margin:8px 0 2px}
+.sub{color:var(--mute);margin:0 0 20px;font-size:14px}
+.books{display:grid;gap:12px;margin:0;padding:0;list-style:none}
+.book{display:grid;grid-template-columns:64px 1fr;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.cover{width:64px;height:88px;border-radius:5px;background:var(--tile) center/cover;display:grid;place-items:center;font:600 30px "Noto Serif TC",serif;color:var(--accent)}
+.book h2{font:600 18px/1.3 "Noto Serif TC",serif;margin:0 0 2px}
+.book small{display:block;color:var(--mute);font-size:13px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+a.btn,button{font:inherit;font-size:14px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:8px;padding:8px 14px;min-height:40px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+a.btn.primary,button.primary{background:var(--accent);color:var(--on);border-color:var(--accent)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+section{margin-top:28px}
+h3{font-size:15px;margin:0 0 6px}
+p{margin:6px 0;color:var(--mute);font-size:14px}
+.empty{background:var(--card);border:1px dashed var(--line);border-radius:10px;padding:16px}
+.empty ol{margin:8px 0 0;padding-left:20px;color:var(--mute);font-size:14px}
+.empty li{margin:4px 0}
+.note{min-height:1.4em}
+.err{color:#b3261e}
+@media (prefers-color-scheme:dark){.err{color:#ff8a80}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Novel Reader</h1>
+  <p class="sub" id="state">Opening…</p>
+  <ul class="books" id="books" aria-live="polite"></ul>
+  <div id="empty" class="empty" hidden>
+    <strong>No books saved yet</strong>
+    <ol>
+      <li>On a novel website, open the reader, then <em>Offline</em> and choose <em>Save for offline</em>.</li>
+      <li>Open this page in the same browser — the book arrives by itself — or add the downloaded file below.</li>
+    </ol>
+  </div>
+  <section>
+    <h3>Add a book file</h3>
+    <div class="row">
+      <button class="primary" id="pick" type="button">Choose book files</button>
+      <button id="keep" type="button" hidden>Keep my books safe</button>
+    </div>
+    <p class="note" id="note" role="status"></p>
+  </section>
+  <section>
+    <h3>Audio</h3>
+    <p>Bilibili audio saved with a book plays inside the reader: open a chapter, then <em>Offline</em>. Saving new audio needs this page opened in a browser with the Tampermonkey script; listening does not.</p>
+  </section>
+  <p id="space"></p>
+  <input id="files" type="file" accept=".json,application/json" multiple hidden>
+</main>
+<script src="db.js"></script>
+<script src="gm.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
