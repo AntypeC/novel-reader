@@ -1,7 +1,7 @@
 // Service worker: keeps the app and the saved books working with no connection.
 // Saved chapters are not files on a server: this worker writes each chapter page from the app's storage.
 importScripts("db.js");
-const BUILD = "7606ce9f8f";
+const BUILD = "02c89f0756";
 const CACHE = "cnr-shell-" + BUILD;
 const SHELL = ["./", "index.html", "app.js", "db.js", "bridge.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon-180.png"];
 

@@ -49,14 +49,16 @@
     } catch { $("space").textContent = ""; }
   }
 
+  // Adds each piece; the ones that went in are returned. A book may arrive in several pieces.
   async function addPacks(packs, from) {
-    let chapters = 0, books = 0;
+    let chapters = 0;
+    const added = [], titles = new Set();
     for (const pack of packs) {
-      try { const r = await CNRDB.add(pack); chapters += r.added; books++; } catch (error) { note(`${pack?.title || "A file"}: ${error.message}`, true); }
+      try { const r = await CNRDB.add(pack); chapters += r.added; added.push(pack); titles.add(pack.id); } catch (error) { note(`${pack?.title || "A file"}: ${error.message}`, true); }
     }
-    if (books) note(`Added ${books} ${books === 1 ? "book" : "books"} (${chapters} chapters)${from ? " from Tampermonkey" : ""}.`);
+    if (added.length) note(`Added ${titles.size} ${titles.size === 1 ? "book" : "books"} (${chapters} chapters)${from ? " from Tampermonkey" : ""}.`);
     await render();
-    return books;
+    return added;
   }
 
   $("pick").onclick = () => $("files").click();
@@ -75,7 +77,9 @@
   async function pickUp2() {
     if (!(await app.ready)) return;
     const waiting = await app.outbox();
-    if (waiting.length && await addPacks(waiting, true)) await app.clearOutbox(waiting.map(p => p.id));
+    if (!waiting.length) return;
+    const added = await addPacks(waiting, true);
+    if (added.length) await app.clearOutbox(added.map(p => p.oid || p.id));
   }
 
   async function start() {
